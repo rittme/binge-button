@@ -42,9 +42,8 @@ docker run -d \
 |----------|---------|-------------|
 | `PORT` | 8080 | HTTP port for the whole server: API, streaming and the settings page |
 | `API_KEY` | your-secret-token | API authentication key |
-| `MEDIA_DIR` | /app/media | Media directory path |
-| `SEASONS_DIR` | /app/media/shows | Seasons directory path |
-| `STATE_FILE` | /app/data/state.json | State file location |
+| `SHOWS_DIRS` | /app/media,/tv | Comma-separated media roots; each subfolder is one show |
+| `METADATA_DIR` | /app/data/shows | Show metadata created by `./main import` |
 | `VIDEO_FILE_PATTERN` | *.mp4,*.mkv,*.avi | Video file extensions |
 | `SUBTITLE_FILE_PATTERN` | *.srt,*.vtt | Subtitle file extensions |
 | `SETTINGS_FILE` | /app/data/settings.json | Server settings (known devices, pairing state) |
@@ -71,7 +70,16 @@ With host networking, `PORT` is the only port setting. Make sure nothing else on
 The following directories are mounted as external volumes:
 
 - `./media:/app/media:ro` - Media files (read-only)
+- your Jellyfin/Sonarr TV library `:/tv:ro` - more media (read-only, optional)
 - `./data:/app/data` - Application state, settings and the TV-remote certificate (read-write)
+
+## Adding a show
+
+```bash
+docker exec -it comfort-player ./main import
+```
+
+Pick the folder to import, then choose the show on the settings page. See "Shows: media and metadata" in the main README.
 
 ## Settings Page & TV Power-Off
 
@@ -89,11 +97,11 @@ comfort-player/
 │   ├── Dockerfile
 │   └── ... (Go source files)
 ├── media/
-│   └── shows/
-│       └── [your video files]
+│   └── The Office/
+│       └── [season folders]
 ├── data/
-│   ├── state.json (auto-created)
-│   ├── settings.json (auto-created)
+│   ├── shows/ (created by ./main import, one folder per show)
+│   ├── settings.json (auto-created; also holds the current show and position)
 │   └── atvremote/ (auto-created, client cert + key)
 ├── docker-compose.yml
 ├── .env (optional)
@@ -210,16 +218,16 @@ deploy:
 
 ### Backup State
 ```bash
-# Backup state file
-cp data/state.json data/state.json.backup
+# Backup show metadata (hand-edited titles, intro times)
+cp -r data/shows data/shows.backup
 
-# Backup settings and the TV-remote certificate (losing the certificate means re-pairing every TV)
+# Backup settings (current show, position, devices) and the TV-remote certificate (losing the certificate means re-pairing every TV)
 cp data/settings.json data/settings.json.backup
 cp -r data/atvremote data/atvremote.backup
 ```
 
 ### Restore State
 ```bash
-# Restore state file
-cp data/state.json.backup data/state.json
+# Restore show metadata
+cp -r data/shows.backup/. data/shows/
 docker-compose restart

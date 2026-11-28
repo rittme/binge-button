@@ -11,10 +11,13 @@ Approach mirrors the intro-skipper Jellyfin plugin:
   5. Write back introStartMs/introEndMs (or outroStartMs/outroEndMs) into the
      season JSON in place.
 
+Videos are found through each episode's "file" field (written by
+`main import`), relative to the show's media folder.
+
 Usage:
-  python detect.py --season ../../media/shows/season_1.json
-  python detect.py --season ../../media/shows/season_1.json --outro
-  python detect.py --season ../../media/shows/season_1.json --dry-run
+  python detect.py --season data/shows/the-office/season_1.json --media "media/The Office"
+  python detect.py --season ... --media ... --outro
+  python detect.py --season ... --media ... --dry-run
 
 Requires `ffmpeg`, `ffprobe`, and `fpcalc` (Chromaprint) on PATH.
 """
@@ -23,7 +26,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -51,7 +53,6 @@ MIN_OFFSET_VOTES = 10     # exact-match seeds required to consider an alignment
 TOP_K_OFFSETS = 20        # candidate offsets to evaluate per episode pair
 MIN_PAIR_AGREEMENT = 2    # pairs that must agree before writing a result
 
-EP_ID_RE = re.compile(r"S(\d{1,2})E(\d{1,2})", re.IGNORECASE)
 
 
 def log(msg: str) -> None:
@@ -75,20 +76,12 @@ def ffprobe_duration(path: Path) -> float:
     return float(out)
 
 
-def episode_video_path(seasons_dir: Path, episode_id: str) -> Optional[Path]:
-    m = EP_ID_RE.search(episode_id)
-    if not m:
+def episode_video_path(media_dir: Path, episode: dict) -> Optional[Path]:
+    rel = episode.get("file")
+    if not rel:
         return None
-    season_n = int(m.group(1))
-    episode_n = int(m.group(2))
-    season_dir = seasons_dir / f"season-{season_n:02d}"
-    if not season_dir.is_dir():
-        return None
-    for ext in ("mp4", "mkv", "avi", "mov", "wmv"):
-        candidate = season_dir / f"episode-{episode_n:02d}.{ext}"
-        if candidate.is_file():
-            return candidate
-    return None
+    candidate = media_dir / rel
+    return candidate if candidate.is_file() else None
 
 
 def fingerprint(video: Path, *, mode: str, cache_dir: Path,
@@ -234,14 +227,14 @@ def best_run(a: list[int], b: list[int]) -> Optional[tuple[int, int, int]]:
 
 
 def detect_segments(season_path: Path, mode: str, cache_dir: Path,
-                    seasons_dir: Path) -> dict[str, tuple[int, int]]:
+                    media_dir: Path) -> dict[str, tuple[int, int]]:
     """Return {episode_id: (start_ms, end_ms)} relative to the full episode."""
     episodes = json.loads(season_path.read_text())
     fps: dict[str, tuple[list[int], float, float, float]] = {}  # id -> (frames, frame_ms, slice_start_ms, duration_ms)
 
     for ep in episodes:
         ep_id = ep["id"]
-        video = episode_video_path(seasons_dir, ep_id)
+        video = episode_video_path(media_dir, ep)
         if video is None:
             log(f"  skip {ep_id}: video not found")
             continue
@@ -310,7 +303,9 @@ def write_back(season_path: Path, mode: str,
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--season", type=Path, required=True,
-                        help="Path to season_*.json")
+                        help="Path to the show's metadata season_N.json")
+    parser.add_argument("--media", type=Path, required=True,
+                        help="The show's media folder (where the episode files are)")
     parser.add_argument("--outro", action="store_true",
                         help="Detect outro/credits instead of intro")
     parser.add_argument("--dry-run", action="store_true",
@@ -326,12 +321,15 @@ def main() -> int:
     if not season_path.is_file():
         log(f"error: {season_path} not found")
         return 2
-    seasons_dir = season_path.parent
+    media_dir: Path = args.media.resolve()
+    if not media_dir.is_dir():
+        log(f"error: {media_dir} is not a directory")
+        return 2
 
     mode = "outro" if args.outro else "intro"
     log(f"detecting {mode} for {season_path.name}")
 
-    results = detect_segments(season_path, mode, args.cache_dir, seasons_dir)
+    results = detect_segments(season_path, mode, args.cache_dir, media_dir)
 
     for ep_id, (s, e) in sorted(results.items()):
         log(f"  {ep_id}: {mode} {s/1000:.1f}s -> {e/1000:.1f}s "

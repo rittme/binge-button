@@ -1,7 +1,7 @@
 # intro_detect
 
 Offline tool that finds the intro and outro of every episode in a season and
-annotates the corresponding `media/shows/season_*.json` with millisecond
+annotates the show's metadata `data/shows/<show>/season_*.json` with millisecond
 timestamps. Inspired by the [intro-skipper](https://github.com/intro-skipper/intro-skipper)
 Jellyfin plugin.
 
@@ -16,14 +16,15 @@ The script is pure Python 3 (stdlib only). No `pip install` step.
 ## Usage
 
 ```bash
-# Detect intros for season 1, write to media/shows/season_1.json
-python tools/intro_detect/detect.py --season media/shows/season_1.json
+# Detect intros for season 1. Videos are found through each episode's "file"
+# field, relative to --media (the show's media folder).
+python tools/intro_detect/detect.py --season "backend/data/shows/the-office/season_1.json" --media "media/The Office"
 
 # Detect outros (end credits)
-python tools/intro_detect/detect.py --season media/shows/season_1.json --outro
+python tools/intro_detect/detect.py --season ... --media ... --outro
 
 # Inspect without writing
-python tools/intro_detect/detect.py --season media/shows/season_1.json --dry-run
+python tools/intro_detect/detect.py --season ... --media ... --dry-run
 ```
 
 A `.bak` of the season JSON is created on first write. Fingerprints are cached
@@ -34,7 +35,7 @@ present):
 
 ```json
 {
-  "id": "Show_S01E01",
+  "id": "S01E01",
   "introStartMs": 21000,
   "introEndMs": 51000,
   "outroStartMs": 1320000,

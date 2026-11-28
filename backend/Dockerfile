@@ -33,7 +33,7 @@ RUN addgroup -g 1000 appuser && \
     adduser -D -s /bin/sh -u 1000 -G appuser appuser
 
 # Create necessary directories
-RUN mkdir -p /app/data /app/media/shows && \
+RUN mkdir -p /app/data /app/media && \
     chown -R appuser:appuser /app
 
 # Set working directory

@@ -1,12 +1,12 @@
 # Comfort Player Backend
 
-This is the Go backend server for the Comfort Player Android application. It serves TV show episodes and manages playback state for a single show that plays in a loop.
+This is the Go backend server for the Comfort Player Android application. It serves TV show episodes and manages playback state for the current show, which plays in a loop. The current show is picked on the settings page.
 
 ## Features
 
 - Serve episode information through REST APIs
-- Store episode data in JSON files (one per season)
-- Persist current episode and playback time in a JSON file
+- Generate episode metadata from your media folders (`go run . import`)
+- Persist the current show, episode and playback time in `data/settings.json`
 - Stream video files with HTTP range request support for seeking
 - Serve subtitle files (SRT/VTT)
 - API key authentication
@@ -25,13 +25,13 @@ Response:
 {
   "episodes": [
     {
-      "id": "Show_S01E01",
+      "id": "the-office_S01E01",
       "title": "The First Episode",
-      "videoUrl": "/api/episode/Show_S01E01/video",
-      "subtitleUrl": "/api/episode/Show_S01E01/subtitle"
+      "videoUrl": "/api/episode/the-office_S01E01/video",
+      "subtitleUrl": "/api/episode/the-office_S01E01/subtitle"
     }
   ],
-  "currentEpisodeId": "Show_S01E01",
+  "currentEpisodeId": "the-office_S01E01",
   "playbackTimeSeconds": 120
 }
 ```
@@ -40,12 +40,12 @@ Response:
 ```
 POST /api/show/state
 ```
-Updates the current episode and playback time.
+Updates the current episode and playback time. Returns `409` if the episode isn't from the current show.
 
 Request:
 ```json
 {
-  "episodeId": "Show_S01E01",
+  "episodeId": "the-office_S01E01",
   "playbackTimeSeconds": 120
 }
 ```
@@ -67,31 +67,17 @@ Returns the subtitle file for the specified episode.
 The server can be configured using environment variables:
 
 - `PORT` - Server port (default: 8080)
-- `MEDIA_DIR` - Base media directory (default: ../media)
-- `SEASONS_DIR` - Directory containing season folders (default: $MEDIA_DIR/shows)
-- `STATE_FILE` - File to store playback state (default: ./data/state.json)
+- `SHOWS_DIRS` - Comma-separated media roots. Each subfolder is one show's media (default: ../media)
+- `METADATA_DIR` - Show metadata, one folder per show (default: ./data/shows)
 - `API_KEY` - API key for authentication (default: your-secret-token)
 - `VIDEO_FILE_PATTERN` - Pattern for video files (default: *.mp4,*.mkv,*.avi)
 - `SUBTITLE_FILE_PATTERN` - Pattern for subtitle files (default: *.srt,*.vtt)
 - `SETTINGS_FILE` - File storing server settings such as known devices (default: ./data/settings.json)
 - `REMOTE_CERT_DIR` - Directory for the TV-remote client certificate (default: ./data/atvremote)
 
-## Directory Structure
+## Shows
 
-The server expects the following directory structure for media files:
-
-```
-media/
-└── shows/
-    ├── season-01/
-    │   ├── episode-01.mp4
-    │   ├── episode-01.srt
-    │   ├── episode-02.mp4
-    │   └── episode-02.srt
-    └── season-02/
-        ├── episode-01.mp4
-        └── episode-01.srt
-```
+Media folders (in `SHOWS_DIRS`) and metadata (in `METADATA_DIR`) are separate. Run `go run . import` to create a show's metadata from its media folder. See "Shows: media and metadata" in the main README for the layouts and the JSON format.
 
 ## Installation
 
@@ -125,7 +111,7 @@ Authorization: Bearer your-secret-token
 
 ## State Persistence
 
-The server stores the current episode and playback time in a JSON file at `data/state.json`. This file is automatically created and updated as needed.
+The current show, episode and playback time are stored in `data/settings.json` (namespace `playback`). Switching shows resets the position.
 
 ## Settings Page & TV Power-Off
 

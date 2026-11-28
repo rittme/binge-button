@@ -11,9 +11,10 @@ services:
       - "${PORT:-8080}:${PORT:-8080}"
     environment:
       - PORT=${PORT:-8080}
-      - MEDIA_DIR=/app/media
-      - SEASONS_DIR=/app/media/shows
-      - STATE_FILE=/app/data/state.json
+      # Media roots: every subfolder is one show. Add your Jellyfin/Sonarr TV library here.
+      - SHOWS_DIRS=/app/media,/tv
+      # Show metadata created by `docker exec -it comfort-player ./main import`
+      - METADATA_DIR=/app/data/shows
       - SETTINGS_FILE=/app/data/settings.json
       - REMOTE_CERT_DIR=/app/data/atvremote
       - API_KEY=${API_KEY:-your-secret-token}
@@ -21,6 +22,7 @@ services:
       - SUBTITLE_FILE_PATTERN=*.srt,*.vtt
     volumes:
       - ./media:/app/media:ro # Mount media folder as external volume
+      - ${TV_LIBRARY:-./tv}:/tv:ro # Jellyfin/Sonarr TV library (same folder Jellyfin uses)
       - ./data:/app/data # Mount data folder as external volume for persistent state
     restart: unless-stopped
     healthcheck:
