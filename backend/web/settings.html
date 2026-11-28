@@ -63,6 +63,7 @@
   label.projector { display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: 14px; cursor: pointer; }
   .projector-opts { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
   label.delay { display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: 14px; }
+  .show-picker select,
   label.delay input {
     font: inherit;
     width: 6em;
@@ -72,6 +73,7 @@
     background: var(--bg);
     color: var(--text);
   }
+  .show-picker select { width: 100%; padding: 7px 10px; }
   button.link { border: none; background: none; padding: 4px 0; color: var(--muted); font-size: 13px; text-decoration: underline; }
   button {
     font: inherit;
@@ -114,6 +116,10 @@
 <main>
   <h1>Comfort Player</h1>
   <p class="hint">Server settings</p>
+
+  <h2>Show</h2>
+  <p class="hint">The show the TV plays. Switching starts it from the first episode; the TV picks it up the next time the app starts. Add shows with <code>./main import</code>.</p>
+  <div id="shows"><div class="empty">Loading…</div></div>
 
   <h2>TVs &amp; projectors</h2>
   <p class="hint">Devices that have played from this server. Pair one so the server can turn it off when the sleep timer ends.</p>
@@ -162,6 +168,47 @@
     if (s < 3600) return Math.floor(s / 60) + ' min ago';
     if (s < 86400) return Math.floor(s / 3600) + ' h ago';
     return Math.floor(s / 86400) + ' d ago';
+  }
+
+  const showsBox = document.getElementById('shows');
+
+  async function loadShows() {
+    try {
+      const { current, shows } = await api('GET', '/api/settings/shows');
+      renderShows(current, shows || []);
+    } catch (e) {
+      showsBox.replaceChildren(el('div', { class: 'empty', text: 'Could not load shows: ' + e.message }));
+    }
+  }
+
+  function renderShows(current, shows) {
+    if (!shows.length) {
+      showsBox.replaceChildren(el('div', { class: 'empty', text: 'No shows yet. Run ./main import on the server.' }));
+      return;
+    }
+    const msg = el('div', { class: 'msg' });
+    const select = el('select', { 'aria-label': 'Current show' },
+      shows.map((s) => {
+        const o = el('option', { value: s.id, text: s.name });
+        if (s.id === current) o.selected = true;
+        return o;
+      }));
+    const save = el('button', { class: 'primary', text: 'Play this show', onclick: async () => {
+      save.disabled = true;
+      try {
+        await api('POST', '/api/settings/shows/current', { id: select.value });
+        msg.className = 'msg';
+        msg.textContent = 'Saved. Restart the app on the TV to switch.';
+      } catch (e) {
+        msg.className = 'msg error';
+        msg.textContent = e.message;
+      } finally {
+        save.disabled = false;
+      }
+    } });
+    showsBox.replaceChildren(el('div', { class: 'device show-picker' }, [
+      el('div', { class: 'info' }, [select]), el('div', { class: 'actions' }, [save]), msg,
+    ]));
   }
 
   async function load() {
@@ -339,6 +386,7 @@
     return form;
   }
 
+  loadShows();
   load();
 })();
 </script>

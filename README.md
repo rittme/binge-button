@@ -1,6 +1,6 @@
 # Comfort Player
 
-Comfort Player is an Android TV application that plays a single TV show in a loop, one episode after the other. This repository contains both the Android frontend (TheOfficer) and the Go backend server.
+Comfort Player is an Android TV application that plays one TV show in a loop (picked on the server), one episode after the other. This repository contains both the Android frontend (TheOfficer) and the Go backend server.
 
 ## Project Structure
 
@@ -17,6 +17,7 @@ comfort-player/
 - **Continuous Playback**: Automatically plays episodes in sequence
 - **State Persistence**: Remembers where you left off across app restarts
 - **Subtitle Support**: Automatic subtitle loading for episodes
+- **Any Show**: Point it at your Jellyfin/Sonarr library and pick the show on the settings page
 - **Remote Control Navigation**: Full D-pad navigation support
 - **Brightness Control**: Adjust screen brightness with remote
 - **VLC Integration**: Uses VLC media player for robust video playback
@@ -30,7 +31,7 @@ The backend server is written in Go and provides:
 - REST API for episode information and playback state management
 - Video streaming with HTTP range request support for seeking
 - Subtitle file serving (SRT/VTT)
-- JSON-based episode data storage
+- JSON-based episode metadata, generated from your media folders
 - Persistent playback state storage
 - API key authentication
 - CORS support
@@ -42,6 +43,8 @@ The backend server is written in Go and provides:
 - `POST /api/show/state` - Update playback state (current episode and time)
 - `GET /api/episode/{id}/video` - Stream episode video
 - `GET /api/episode/{id}/subtitle` - Get episode subtitle
+- `GET /api/settings/shows` - List imported shows and the current one
+- `POST /api/settings/shows/current` - Switch show with `{"id": "the-office-us"}` (resets the position)
 - `GET /settings` - Settings page (see [TV & Projector Power-Off](#tv--projector-power-off))
 - `GET /api/settings/devices` - List devices that have used the server
 - `POST /api/settings/devices/{id}` - Update a device, e.g. `{"isProjector": true}`
@@ -73,9 +76,8 @@ The backend server is written in Go and provides:
 Configure using environment variables:
 
 - `PORT` - HTTP port for the whole server: API, video streaming and the settings page (default: 8080)
-- `MEDIA_DIR` - Base media directory (default: ../media)
-- `SEASONS_DIR` - Directory containing season folders (default: $MEDIA_DIR/shows)
-- `STATE_FILE` - File to store playback state (default: ./data/state.json)
+- `SHOWS_DIRS` - Comma-separated media roots. Each subfolder is one show's media (default: ../media)
+- `METADATA_DIR` - Show metadata, one folder per show (default: ./data/shows)
 - `API_KEY` - API key for authentication (default: your-secret-token)
 - `VIDEO_FILE_PATTERN` - Pattern for video files (default: *.mp4,*.mkv,*.avi)
 - `SUBTITLE_FILE_PATTERN` - Pattern for subtitle files (default: *.srt,*.vtt)
@@ -136,52 +138,80 @@ Gradle 8.x needs a JDK between 17 and 24. If your default Java is newer, point `
 - **Playback Resume**: Automatically resumes from last position
 - **Subtitle Support**: Automatically loads subtitles if available
 
-## Media Organization
+## Shows: media and metadata
 
-Place your media files in the `media/shows` directory following this structure:
+The server can play any series on disk. One show is **current** at a time, picked on the settings page. A show has two parts, kept in different places:
 
-```
-media/
-└── shows/
-    ├── season-01/
-    │   ├── episode-01.mp4
-    │   ├── episode-01.srt
-    │   ├── episode-02.mp4
-    │   └── episode-02.srt
-    └── season-02/
-        ├── episode-01.mp4
-        └── episode-01.srt
-```
+| | Media | Metadata |
+|---|---|---|
+| What | the video and subtitle files | the episode list: titles, descriptions, intro/outro times, and where each file is |
+| Where | any subfolder of a `SHOWS_DIRS` root, e.g. your Jellyfin/Sonarr TV library (can be read-only) | one folder per show in `METADATA_DIR` (default `data/shows`) |
 
-### JSON Episode Data
+The server only plays what the metadata lists. It never scans the media while it runs.
 
-Each season requires a corresponding JSON file in `media/shows/`:
+### Supported media layouts
 
 ```
-media/
-└── shows/
-    ├── season_1.json
-    ├── season_2.json
-    └── season-01/ (actual media files)
+/tv/The Office (US)/                       # Sonarr / Jellyfin naming
+└── Season 01/
+    ├── The Office (US) - S01E01 - Pilot.mkv
+    └── The Office (US) - S01E01 - Pilot.en.srt   # sidecar subtitle (language tag optional)
+
+media/The Office/                          # legacy layout
+├── season-01/episode-01.mp4
+└── subtitles/season-01/episode-01.srt
 ```
 
-Example JSON format:
+Specials (season 0) and files without a season/episode number (extras, trailers) are ignored.
+
+### Importing a show
+
+```bash
+docker exec -it comfort-player ./main import      # or: cd backend && go run . import
+```
+
+The command lists the media folders that don't have metadata yet and asks which one to import. It then writes:
+
+```
+data/shows/the-office-us/
+├── show.json        {"name": "The Office (US)", "media": "The Office (US)"}
+├── season_1.json
+└── season_2.json
+```
+
+Each `season_N.json` is an array of episodes:
+
 ```json
 [
   {
-    "id": "Show_S01E01",
-    "title": "The First Episode",
-    "videoUrl": "/api/episode/Show_S01E01/video",
-    "subtitleUrl": "/api/episode/Show_S01E01/subtitle"
+    "id": "S01E01",
+    "title": "Pilot",
+    "description": "",
+    "file": "Season 01/The Office (US) - S01E01 - Pilot.mkv",
+    "subtitle": "Season 01/The Office (US) - S01E01 - Pilot.en.srt",
+    "introStartMs": 21000,
+    "introEndMs": 51000
   }
 ]
 ```
 
-### File Naming Conventions
+- `file` and `subtitle` are relative to the show's media folder. `media` in `show.json` is a folder name looked up in each `SHOWS_DIRS` root in order.
+- Titles come from the filename (the text after `SxxEyy - `). Edit the JSON by hand to fix titles or add descriptions. `name` in `show.json` is what the settings page shows.
+- Intro/outro times come from [`tools/intro_detect`](tools/intro_detect/README.md).
+- Re-running the import on a show that already has metadata needs `--force` and overwrites your hand edits.
 
-- Season directories: `season-01`, `season-02`, etc.
-- Episode files: `episode-01.mp4`, `episode-02.mp4`, etc.
-- Subtitle files: Match episode filename with `.srt` or `.vtt` extension
+The API exposes episodes as `<showId>_S01E01` (e.g. `the-office-us_S01E01`).
+
+### Switching shows
+
+Pick the show on `/settings` → **Show**. Switching starts the new show from its first episode. The TV picks it up the next time the app starts. Until then, the TV's position updates for the old show are rejected (`409`), so they can't overwrite the new position.
+
+### Migrating from the single-show layout
+
+1. Move `media/shows/season-*` and `media/subtitles` into one show folder, e.g. `media/The Office/`.
+2. Run `./main import` and pick it.
+3. Copy titles and intro/outro times from the old `media/shows/season_*.json` files into the new `data/shows/the-office/season_*.json` files (the IDs are now `S01E01` instead of `Show_S01E01`).
+4. Delete `data/state.json`. The position now lives in `data/settings.json` and starts at the first episode.
 
 ## Development Setup
 
@@ -206,10 +236,7 @@ Example JSON format:
    ./start_server.sh
    ```
 
-3. **Add your media**:
-   - Place video files in `media/shows/season-01/`
-   - Create corresponding JSON files for episode metadata
-   - Add subtitle files (optional)
+3. **Add a show**: put a series folder under `media/` (see [Shows: media and metadata](#shows-media-and-metadata)), then run `go run . import` in `backend/`
 
 4. **Build and run the Android app**:
    - Open `TheOfficer` in Android Studio

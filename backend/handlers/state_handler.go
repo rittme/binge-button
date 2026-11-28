@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 
@@ -27,8 +28,20 @@ func NewStateHandler(stateService *services.StateService, showService *services.
 func (h *StateHandler) GetShowInfo(w http.ResponseWriter, r *http.Request) {
 	log.Printf("GetShowInfo: Request received")
 	
-	// Get all episodes
-	showInfo, err := h.showService.GetShowInfo()
+	showID, err := h.currentShow()
+	if err != nil {
+		log.Printf("GetShowInfo: Error getting current show: %v", err)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if showID == "" {
+		// No show imported yet: an empty list makes the app retry.
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(models.ShowInfoResponse{Episodes: []models.EpisodeInfo{}})
+		return
+	}
+
+	showInfo, err := h.showService.GetShowInfo(showID)
 	if err != nil {
 		log.Printf("GetShowInfo: Error getting episodes: %v", err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -90,7 +103,11 @@ func (h *StateHandler) UpdatePlaybackState(w http.ResponseWriter, r *http.Reques
 	}
 
 	// Update state
-	if err := h.stateService.UpdateState(request.EpisodeID, request.PlaybackTimeSeconds); err != nil {
+	if err := h.stateService.UpdateState(request.EpisodeID, request.PlaybackTimeSeconds); errors.Is(err, services.ErrOtherShow) {
+		log.Printf("UpdatePlaybackState: Ignoring %s: %v", request.EpisodeID, err)
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	} else if err != nil {
 		log.Printf("UpdatePlaybackState: Error updating state: %v", err)
 		http.Error(w, "Failed to update state", http.StatusInternalServerError)
 		return
@@ -101,4 +118,22 @@ func (h *StateHandler) UpdatePlaybackState(w http.ResponseWriter, r *http.Reques
 	// Return success response
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]bool{"success": true})
+}
+
+// currentShow returns the current show ID. When none is set, or its metadata
+// was removed, it falls back to the first show and stores that choice.
+// It returns "" when no show has been imported yet.
+func (h *StateHandler) currentShow() (string, error) {
+	state := h.stateService.GetState()
+	if state.ShowID != "" {
+		if _, err := h.showService.GetShow(state.ShowID); err == nil {
+			return state.ShowID, nil
+		}
+	}
+	shows, err := h.showService.ListShows()
+	if err != nil || len(shows) == 0 {
+		return "", err
+	}
+	log.Printf("currentShow: %q is not available, switching to %q", state.ShowID, shows[0].ID)
+	return shows[0].ID, h.stateService.SetShow(shows[0].ID)
 }

@@ -4,14 +4,14 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Config holds the application configuration
 type Config struct {
 	Port              string
-	MediaDir          string
-	SeasonsDir        string
-	StateFile         string
+	ShowsDirs         []string // media roots; each subfolder holds one show's videos and subtitles
+	MetadataDir       string   // one folder per show: show.json + season_N.json
 	APIKey            string
 	VideoFilePattern  string
 	SubtitleFilePattern string
@@ -26,16 +26,14 @@ func LoadConfig() *Config {
 	
 	// Default to parent directory's media folder
 	defaultMediaDir := filepath.Join(filepath.Dir(cwd), "media")
-	defaultSeasonsDir := filepath.Join(defaultMediaDir, "shows")
-	defaultStateFile := filepath.Join(cwd, "data", "state.json")
+	defaultMetadataDir := filepath.Join(cwd, "data", "shows")
 	defaultSettingsFile := filepath.Join(cwd, "data", "settings.json")
 	defaultRemoteCertDir := filepath.Join(cwd, "data", "atvremote")
 	
 	config := &Config{
 		Port:              getEnv("PORT", "8080"),
-		MediaDir:          getEnv("MEDIA_DIR", defaultMediaDir),
-		SeasonsDir:        getEnv("SEASONS_DIR", defaultSeasonsDir),
-		StateFile:         getEnv("STATE_FILE", defaultStateFile),
+		ShowsDirs:         splitList(getEnv("SHOWS_DIRS", defaultMediaDir)),
+		MetadataDir:       getEnv("METADATA_DIR", defaultMetadataDir),
 		APIKey:            getEnv("API_KEY", "your-secret-token"),
 		VideoFilePattern:  getEnv("VIDEO_FILE_PATTERN", "*.mp4,*.mkv,*.avi"),
 		SubtitleFilePattern: getEnv("SUBTITLE_FILE_PATTERN", "*.srt,*.vtt"),
@@ -53,4 +51,15 @@ func getEnv(key, defaultValue string) string {
 		return value
 	}
 	return defaultValue
+}
+
+// splitList splits a comma-separated list, dropping empty entries.
+func splitList(v string) []string {
+	var out []string
+	for _, p := range strings.Split(v, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

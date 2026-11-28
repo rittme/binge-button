@@ -9,6 +9,7 @@ import (
 
 	"github.com/gorilla/mux"
 
+	"comfort-player-backend/models"
 	"comfort-player-backend/services"
 	"comfort-player-backend/web"
 )
@@ -17,11 +18,48 @@ import (
 type SettingsHandler struct {
 	devices *services.DeviceService
 	remote  *services.RemoteService
+	shows   *services.ShowService
+	state   *services.StateService
 }
 
 // NewSettingsHandler creates a new settings handler.
-func NewSettingsHandler(devices *services.DeviceService, remote *services.RemoteService) *SettingsHandler {
-	return &SettingsHandler{devices: devices, remote: remote}
+func NewSettingsHandler(devices *services.DeviceService, remote *services.RemoteService, shows *services.ShowService, state *services.StateService) *SettingsHandler {
+	return &SettingsHandler{devices: devices, remote: remote, shows: shows, state: state}
+}
+
+// ListShows handles GET /api/settings/shows
+func (h *SettingsHandler) ListShows(w http.ResponseWriter, r *http.Request) {
+	shows, err := h.shows.ListShows()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if shows == nil {
+		shows = []models.Show{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"current": h.state.GetState().ShowID, "shows": shows})
+}
+
+// SetCurrentShow handles POST /api/settings/shows/current with {"id": "..."}.
+// Switching resets the playback position to the new show's first episode.
+func (h *SettingsHandler) SetCurrentShow(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid JSON")
+		return
+	}
+	if _, err := h.shows.GetShow(req.ID); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := h.state.SetShow(req.ID); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	log.Printf("SettingsHandler: current show set to %q", req.ID)
+	writeJSON(w, http.StatusOK, map[string]string{"current": req.ID})
 }
 
 // SettingsPage handles GET /settings

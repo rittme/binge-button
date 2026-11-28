@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"path/filepath"
+	"os"
 	"time"
 
 	"github.com/gorilla/mux"
@@ -14,27 +14,26 @@ import (
 	"comfort-player-backend/handlers"
 	"comfort-player-backend/services"
 	"comfort-player-backend/store"
-	"comfort-player-backend/utils"
 )
 
 func main() {
 	// Load configuration
 	cfg := config.LoadConfig()
 
-	// Ensure data directory exists for state file
-	dataDir := filepath.Dir(cfg.StateFile)
-	if err := utils.EnsureDir(dataDir); err != nil {
-		log.Fatalf("Failed to create data directory: %v", err)
+	if len(os.Args) > 1 && os.Args[1] == "import" {
+		if err := runImport(cfg, os.Args[2:]); err != nil {
+			log.Fatalf("import: %v", err)
+		}
+		return
 	}
 
 	// Initialize services
-	stateService := services.NewStateService(cfg.StateFile)
-	showService := services.NewShowService(cfg)
-
 	settingsStore, err := store.Open(cfg.SettingsFile)
 	if err != nil {
 		log.Fatalf("Failed to open settings: %v", err)
 	}
+	stateService := services.NewStateService(settingsStore)
+	showService := services.NewShowService(cfg)
 	deviceService := services.NewDeviceService(settingsStore)
 	remoteService := services.NewRemoteService(cfg.RemoteCertDir, deviceService)
 	deviceService.SetIdentifier(remoteService.Identify)
@@ -42,7 +41,7 @@ func main() {
 	// Initialize handlers
 	stateHandler := handlers.NewStateHandler(stateService, showService)
 	showHandler := handlers.NewShowHandler(showService)
-	settingsHandler := handlers.NewSettingsHandler(deviceService, remoteService)
+	settingsHandler := handlers.NewSettingsHandler(deviceService, remoteService, showService, stateService)
 
 	// Create router
 	r := mux.NewRouter()
@@ -66,6 +65,8 @@ func main() {
 
 	// Settings page and device/remote routes
 	r.HandleFunc("/settings", settingsHandler.SettingsPage).Methods("GET")
+	r.HandleFunc("/api/settings/shows", settingsHandler.ListShows).Methods("GET")
+	r.HandleFunc("/api/settings/shows/current", settingsHandler.SetCurrentShow).Methods("POST")
 	r.HandleFunc("/api/settings/devices", settingsHandler.ListDevices).Methods("GET")
 	r.HandleFunc("/api/settings/devices/{id}", settingsHandler.UpdateDevice).Methods("POST")
 	r.HandleFunc("/api/settings/devices/{id}", settingsHandler.DeleteDevice).Methods("DELETE")
@@ -90,9 +91,8 @@ func main() {
 
 	// Start server
 	fmt.Printf("Starting server on port %s\n", cfg.Port)
-	fmt.Printf("Media directory: %s\n", cfg.MediaDir)
-	fmt.Printf("Seasons directory: %s\n", cfg.SeasonsDir)
-	fmt.Printf("State file: %s\n", cfg.StateFile)
+	fmt.Printf("Media roots: %v\n", cfg.ShowsDirs)
+	fmt.Printf("Metadata directory: %s\n", cfg.MetadataDir)
 	fmt.Printf("Settings file: %s\n", cfg.SettingsFile)
 	fmt.Printf("Settings page: http://localhost:%s/settings\n", cfg.Port)
 	fmt.Printf("API Key: %s\n", cfg.APIKey)
