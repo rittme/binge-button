@@ -87,7 +87,8 @@ class PlayerActivity : AppCompatActivity() {
 
     private var shutdownActive = false
     private var shutdownFadeJob: Job? = null
-    private var lastShutdownTimerMinutes: Int? = null
+    private var lastShutdownTimerMinutes: Int? = DEFAULT_SLEEP_MINUTES
+    private var stillWatchingDialog: AlertDialog? = null
     private var preFadeVolume: Float? = null
     private var preFadeBrightness: Float? = null
 
@@ -103,7 +104,8 @@ class PlayerActivity : AppCompatActivity() {
         private const val DIM_STEP = 0.1f
         private const val DIM_MAX = 0.9f
         private const val TIMER_ACTIVE_COLOR = 0xFFFF9800.toInt() // Orange/amber color
-        private const val SHUTDOWN_FADE_DURATION_MS = 60_000L
+        private const val SHUTDOWN_FADE_DURATION_MS = 120_000L
+        private const val DEFAULT_SLEEP_MINUTES = 60
         private const val SHUTDOWN_FADE_TICK_MS = 250L
         private const val SHUTDOWN_MIN_BRIGHTNESS = 0.01f
         private const val AUTO_SKIP_TICK_MS = 500L
@@ -147,6 +149,7 @@ class PlayerActivity : AppCompatActivity() {
         setupNightAudio()
         setupControllerVisibilityListener()
         setupViewModelObservers()
+        startSleepTimer(DEFAULT_SLEEP_MINUTES)
     }
 
     @androidx.annotation.OptIn(UnstableApi::class)
@@ -566,10 +569,7 @@ class PlayerActivity : AppCompatActivity() {
                     restoreSystemBrightness()
                     Toast.makeText(this, getString(R.string.shutdown_timer_cancelled), Toast.LENGTH_SHORT).show()
                 } else {
-                    lastShutdownTimerMinutes = selectedMinutes
-                    viewModel.startShutdownTimer(selectedMinutes) {
-                        startShutdownFadeOut()
-                    }
+                    startSleepTimer(selectedMinutes)
                     Toast.makeText(
                         this,
                         getString(R.string.shutdown_timer_set, timerOptions[which]),
@@ -580,9 +580,33 @@ class PlayerActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun startSleepTimer(minutes: Int) {
+        lastShutdownTimerMinutes = minutes
+        viewModel.startShutdownTimer(minutes) { startShutdownFadeOut() }
+    }
+
+    private fun showStillWatchingDialog() {
+        stillWatchingDialog = AlertDialog.Builder(this)
+            .setTitle(getString(R.string.still_watching_title))
+            .setPositiveButton(getString(R.string.still_watching_confirm)) { _, _ -> handleShutdownFadeInterrupt() }
+            .setOnCancelListener { handleShutdownFadeInterrupt() }
+            // Dialog is its own window: the Activity's key handlers don't see these presses.
+            .setOnKeyListener { _, _, event ->
+                if (event.action == KeyEvent.ACTION_DOWN) handleShutdownFadeInterrupt()
+                true
+            }
+            .show()
+    }
+
+    private fun dismissStillWatchingDialog() {
+        stillWatchingDialog?.dismiss()
+        stillWatchingDialog = null
+    }
+
     private fun startShutdownFadeOut() {
         if (shutdownFadeJob?.isActive == true) return
         Log.d(TAG, "Starting shutdown fade-out over ${SHUTDOWN_FADE_DURATION_MS}ms")
+        showStillWatchingDialog()
 
         preFadeVolume = exoPlayer?.volume
         preFadeBrightness = window.attributes.screenBrightness
@@ -608,11 +632,13 @@ class PlayerActivity : AppCompatActivity() {
                 delay(SHUTDOWN_FADE_TICK_MS)
             }
             Log.d(TAG, "Fade-out complete; entering hard sleep")
+            dismissStillWatchingDialog()
             executeDeviceSleep()
         }
     }
 
     private fun cancelShutdownFadeOut(): Boolean {
+        dismissStillWatchingDialog()
         val job = shutdownFadeJob ?: return false
         if (!job.isActive) return false
         Log.d(TAG, "Cancelling shutdown fade-out")
@@ -629,11 +655,7 @@ class PlayerActivity : AppCompatActivity() {
     private fun handleShutdownFadeInterrupt(): Boolean {
         if (!cancelShutdownFadeOut()) return false
         val minutes = lastShutdownTimerMinutes
-        if (minutes != null && minutes > 0) {
-            viewModel.startShutdownTimer(minutes) {
-                startShutdownFadeOut()
-            }
-        }
+        if (minutes != null && minutes > 0) startSleepTimer(minutes)
         Toast.makeText(this, getString(R.string.shutdown_canceled), Toast.LENGTH_SHORT).show()
         return true
     }
